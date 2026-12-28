@@ -15,9 +15,11 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="market"
-                    android:host="details" />
+                <data android:scheme="market" android:host="details" />
+                <data android:scheme="market" android:host="search" />
+                <data android:scheme="market" android:host="developer" />
+                <data android:scheme="market" android:host="apps" />
+                <data android:scheme="market" android:host="webstoreredirect" />
             </intent-filter>
         </activity>
 

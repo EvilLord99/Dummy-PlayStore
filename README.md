@@ -5,7 +5,12 @@ Minimal Android placeholder package (`com.android.vending`) for testing and basi
 ## What it does
 - Registers the `com.android.vending` package with configurable `versionCode` (default `80000000`) and `versionName` (default `1.0.0-stub`).
 - Targets Android 15 (`targetSdk 35`, `minSdk 23`) with zero external dependencies.
-- Handles `market://details?id=<package>` intents cleanly by validating the package ID and forwarding to the web listing in the default browser (avoiding `ActivityNotFoundException` crashes).
+- Handles common `market://` intents cleanly by validating parameters and forwarding only to `https://play.google.com/store/...` in the default browser (avoiding `ActivityNotFoundException` crashes):
+  - `market://details?id=<package>`
+  - `market://search?q=<query>[&c=apps|books|movies|music]`
+  - `market://developer?id=<name>`
+  - `market://apps` and `market://apps/collection/<id>`
+  - `market://webstoreredirect?uri=https://play.google.com/store/...`
 - Stays launcher-less and excluded from Recents.
 
 ## Limitations
@@ -39,6 +44,7 @@ adb install DummyPlayStore-debug.apk
 adb shell dumpsys package com.android.vending | grep -E "versionCode|versionName|enabled"
 # Test market:// intent handling
 adb shell am start -a android.intent.action.VIEW -d "market://details?id=org.mozilla.firefox"
+adb shell am start -a android.intent.action.VIEW -d "market://search?q=firefox"
 # Uninstall
 adb uninstall com.android.vending
 ```
