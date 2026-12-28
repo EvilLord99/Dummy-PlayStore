@@ -1,25 +1,58 @@
-
 name: Build dummy package APK
 
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      version_code:
+        description: "Override versionCode (positive integer)"
+        required: false
+        default: "80000000"
+        type: string
+      version_name:
+        description: "Override versionName"
+        required: false
+        default: "1.0.0-stub"
+        type: string
+      publish_release:
+        description: "Publish built APK as a GitHub Release (manual runs on main)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
+    outputs:
+      apk_name: ${{ steps.build.outputs.apk_name }}
+      version_code: ${{ steps.build.outputs.version_code }}
+      version_name: ${{ steps.build.outputs.version_name }}
+
     steps:
       - name: Check out source
         uses: actions/checkout@v5
 
-      - name: Set up JDK
+      - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
 
       - name: Install Android SDK packages
         run: |
@@ -27,12 +60,84 @@ jobs:
           yes | "$SDKMANAGER" --licenses || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Build APK
-        run: gradle --no-daemon assembleDebug
+      - name: Decode release keystore (if configured)
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v6
+      - name: Build APK
+        id: build
+        env:
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          SIGNED: ${{ steps.keystore.outputs.signed }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          VC="${INPUT_VERSION_CODE:-80000000}"
+          VN="${INPUT_VERSION_NAME:-1.0.0-stub}"
+          echo "version_code=$VC" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VN" >> "$GITHUB_OUTPUT"
+
+          if [ "$SIGNED" = "true" ]; then
+            export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+            gradle --no-daemon assembleRelease -PstubVersionCode="$VC" -PstubVersionName="$VN"
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/DummyPlayStore-release.apk"
+            echo "apk_path=$RUNNER_TEMP/DummyPlayStore-release.apk" >> "$GITHUB_OUTPUT"
+            echo "apk_name=DummyPlayStore-release.apk" >> "$GITHUB_OUTPUT"
+          else
+            gradle --no-daemon assembleDebug -PstubVersionCode="$VC" -PstubVersionName="$VN"
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/DummyPlayStore-debug.apk"
+            echo "apk_path=$RUNNER_TEMP/DummyPlayStore-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "apk_name=DummyPlayStore-debug.apk" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
         with:
           name: DummyPlayStore-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.build.outputs.apk_path }}
           if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download built APK
+        uses: actions/download-artifact@v4
+        with:
+          name: DummyPlayStore-APK
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version_name }}-${{ needs.build.outputs.version_code }}
+          APK_NAME: ${{ needs.build.outputs.apk_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/$APK_NAME" --clobber
+          else
+            gh release create "$TAG" "dist/$APK_NAME" \
+              --title "Dummy Play Store $TAG" \
+              --notes "Automated build of the dummy com.android.vending stub package."
+          fi

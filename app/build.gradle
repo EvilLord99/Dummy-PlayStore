@@ -2,6 +2,24 @@ plugins {
     id 'com.android.application'
 }
 
+def parsedVersionCode = {
+    def raw = project.findProperty('stubVersionCode')?.toString()?.trim()
+    if (!raw) return 80000000
+    def parsed = raw.isInteger() ? raw.toInteger() : 80000000
+    return parsed > 0 ? parsed : 80000000
+}()
+
+def parsedVersionName = {
+    def raw = project.findProperty('stubVersionName')?.toString()?.trim()
+    return raw ? raw : '1.0.0-stub'
+}()
+
+def keystorePath = System.getenv('KEYSTORE_PATH')
+def keystorePassword = System.getenv('KEYSTORE_PASSWORD')
+def keyAlias = System.getenv('KEY_ALIAS')
+def keyPassword = System.getenv('KEY_PASSWORD')
+def hasReleaseSigning = keystorePath && keystorePassword && keyAlias && keyPassword && file(keystorePath).exists()
+
 android {
     namespace 'com.android.vending'
     compileSdk 35
@@ -9,8 +27,33 @@ android {
     defaultConfig {
         applicationId 'com.android.vending'
         minSdk 23
-        targetSdk 28
-        versionCode 1
-        versionName '1.0-dummy'
+        targetSdk 35
+        versionCode parsedVersionCode
+        versionName parsedVersionName
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(keystorePath)
+                storePassword keystorePassword
+                keyAlias keyAlias
+                keyPassword keyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
     }
 }
